@@ -9,6 +9,7 @@ const path = require('path');
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 require('dotenv').config();
+const { validateKieGateOne } = require('./services/kieValidationService');
 
 const { createClient } = require('@supabase/supabase-js');
 const supabaseUrl = process.env.SUPABASE_URL;
@@ -4246,7 +4247,29 @@ app.post('/api/kie/submit', validateDeviceSession, async (req, res) => {
 
     const keyVal = api_key.toString().trim();
     if (keyVal.length !== 32) {
-      return res.status(400).json({ error: 'API key harus memiliki panjang tepat 32 karakter' });
+      return res.status(400).json({ error: 'API key harus memiliki panjang tepat 32 karakter', code: 'INVALID_FORMAT' });
+    }
+
+    // 0. Reject duplicate keys before running upstream KIE Gate 1 text probe
+    const [dupRows] = await pool.query(
+      'SELECT id FROM kie_submissions WHERE api_key = ?',
+      [keyVal]
+    );
+    if (dupRows.length > 0) {
+      return res.status(409).json({
+        error: 'API key ini sudah pernah disetor sebelumnya.',
+        code: 'DUPLICATE_KEY',
+      });
+    }
+
+    // 0b. KIE Gate 1 validation (strict 80 credits + text-to-text generation probe)
+    const validation = await validateKieGateOne(keyVal);
+    if (!validation.valid) {
+      return res.status(validation.status || 422).json({
+        error: validation.error,
+        code: validation.code,
+        credits: validation.credits,
+      });
     }
 
     // 1. Insert into database
@@ -4455,6 +4478,12 @@ app.post('/api/telegram/webhook', async (req, res) => {
 
       if (dupRows.length > 0) {
         reportLines.push(`❌ \`${keyVal.slice(0, 8)}...${keyVal.slice(-4)}\` - Duplikat/Sudah disetor`);
+        continue;
+      }
+
+      const validation = await validateKieGateOne(keyVal);
+      if (!validation.valid) {
+        reportLines.push(`❌ \`${keyVal.slice(0, 8)}...${keyVal.slice(-4)}\` - ${validation.error}`);
         continue;
       }
 

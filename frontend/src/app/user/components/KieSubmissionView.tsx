@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { ArrowLeft, Key, CheckCircle2, AlertTriangle, Loader2 } from "lucide-react";
 import { getDeviceId } from "../../utils/session";
+import KieAlertModal, { KieAlertState } from "./KieAlertModal";
 
 interface KieSubmissionViewProps {
   onBack: () => void;
@@ -12,6 +13,7 @@ export default function KieSubmissionView({ onBack }: KieSubmissionViewProps) {
   const [apiKey, setApiKey] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [kieAlert, setKieAlert] = useState<KieAlertState | null>(null);
   const [success, setSuccess] = useState(false);
   const [countdown, setCountdown] = useState(3);
 
@@ -71,10 +73,27 @@ export default function KieSubmissionView({ onBack }: KieSubmissionViewProps) {
       if (res.ok) {
         setSuccess(true);
       } else {
-        setError(data.error || "Gagal menyetor KIE API.");
+        const msg = data.error || "Gagal menyetor KIE API.";
+        setError(msg);
+        setKieAlert({
+          open: true,
+          code: data.code,
+          credits: typeof data.credits === "number" ? data.credits : undefined,
+          title:
+            data.code === "CLONE_DETECTED"
+              ? "Deteksi Clone API KIE"
+              : "Setoran API KIE Ditolak",
+          message: msg,
+        });
       }
     } catch {
-      setError("Gagal menghubungi server. Periksa koneksi internet Anda.");
+      const fallbackMsg = "Gagal menghubungi server. Periksa koneksi internet Anda.";
+      setError(fallbackMsg);
+      setKieAlert({
+        open: true,
+        title: "Koneksi Gagal",
+        message: fallbackMsg,
+      });
     } finally {
       setLoading(false);
     }
@@ -154,19 +173,19 @@ export default function KieSubmissionView({ onBack }: KieSubmissionViewProps) {
 
       {/* Success Countdown Overlay Modal */}
       {success && (
-        <div className="fixed inset-0 z-50 bg-[#1C3D3F]/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-8 text-center shadow-xl border border-gray-100/50 flex flex-col items-center">
-            <div className="w-16 h-16 bg-[#2AB0B2]/10 rounded-full flex items-center justify-center mb-4 text-[#2AB0B2] animate-bounce">
+        <div className="fixed inset-0 z-50 bg-[#12292B] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-8 text-center shadow-[8px_8px_0px_#0B1C1E] border-2 border-[#1C3D3F] flex flex-col items-center">
+            <div className="w-16 h-16 bg-[#E6F7F7] rounded-full flex items-center justify-center mb-4 text-[#2AB0B2]">
               <CheckCircle2 size={36} />
             </div>
             <h3 className="text-lg font-bold text-[#1C3D3F]">Sudah Terkirim!</h3>
-            <p className="text-sm text-gray-400 mt-2">
+            <p className="text-sm text-gray-500 mt-2">
               Kunci API KIE AI Anda telah berhasil dicatat dalam sistem absensi.
             </p>
             <div className="mt-6 w-full space-y-3">
               <button
                 onClick={onBack}
-                className="w-full py-3 bg-[#2AB0B2] hover:bg-[#209092] text-white font-bold rounded-2xl transition-all cursor-pointer text-sm"
+                className="w-full py-3 bg-[#2AB0B2] hover:bg-[#209092] text-white font-bold rounded-xl transition-colors cursor-pointer text-sm"
               >
                 Lewati & Kembali ({countdown}s)
               </button>
@@ -174,6 +193,8 @@ export default function KieSubmissionView({ onBack }: KieSubmissionViewProps) {
           </div>
         </div>
       )}
+
+      <KieAlertModal alert={kieAlert} onClose={() => setKieAlert(null)} />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { compressImage, IMAGE_PRESETS } from "../utils/image";
 import { useStudentDashboard, StudentDashboardView, SkeletonCard, ErrorState, savingsService, QUERY_KEYS, StudentSavingsData, BaseResponse } from "@/features/pkl-activity";
 import { useQuery } from "@tanstack/react-query";
 import KieSubmissionView from "./components/KieSubmissionView";
+import KieAlertModal, { KieAlertState } from "./components/KieAlertModal";
 import UserPayslipDetail from "./components/UserPayslipDetail";
 
 
@@ -388,6 +389,7 @@ function UserDashboardContent() {
   const [submittingKie, setSubmittingKie] = useState(false);
   const [kieError, setKieError] = useState("");
   const [kieSuccess, setKieSuccess] = useState("");
+  const [kieAlert, setKieAlert] = useState<KieAlertState | null>(null);
 
   const handleKieSubmit = async () => {
     const keyVal = kieInput.trim();
@@ -425,10 +427,27 @@ function UserDashboardContent() {
         setKieSuccess("✓ API KIE Sudah Terkirim!");
         window.dispatchEvent(new CustomEvent("kie-submitted"));
       } else {
-        setKieError(`⚠️ ${data.error || "Gagal menyetor KIE API"}`);
+        const msg = data.error || "Gagal menyetor KIE API";
+        setKieError(`⚠️ ${msg}`);
+        setKieAlert({
+          open: true,
+          code: data.code,
+          credits: typeof data.credits === "number" ? data.credits : undefined,
+          title:
+            data.code === "CLONE_DETECTED"
+              ? "Deteksi Clone API KIE"
+              : "Setoran API KIE Ditolak",
+          message: msg,
+        });
       }
     } catch (err) {
-      setKieError("⚠️ Gagal menghubungi server");
+      const fallbackMsg = "Gagal menghubungi server";
+      setKieError(`⚠️ ${fallbackMsg}`);
+      setKieAlert({
+        open: true,
+        title: "Koneksi Gagal",
+        message: fallbackMsg,
+      });
     } finally {
       setSubmittingKie(false);
     }
@@ -1163,6 +1182,7 @@ function UserDashboardContent() {
                   <span>{kieSuccess.replace(/^[✅✓]\s*/, "")}</span>
                 </div>
               )}
+              <KieAlertModal alert={kieAlert} onClose={() => setKieAlert(null)} />
             </div>
 
             {/* Riwayat Setoran KIE Card */}
