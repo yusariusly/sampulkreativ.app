@@ -4265,6 +4265,18 @@ app.post('/api/kie/submit', validateDeviceSession, async (req, res) => {
     // 0b. KIE Gate 1 validation (strict 80 credits + text-to-text generation probe)
     const validation = await validateKieGateOne(keyVal);
     if (!validation.valid) {
+      console.warn('[KIE Gate1] Web submit rejected', {
+        timestamp: new Date().toISOString(),
+        userId: user.id,
+        username: user.username || null,
+        keyMasked: `${keyVal.slice(0, 8)}...${keyVal.slice(-4)}`,
+        code: validation.code,
+        status: validation.status,
+        credits: validation.credits ?? null,
+        attempts: validation.attempts ?? 1,
+        upstreamStatus: validation.upstreamStatus ?? null,
+        upstreamMessage: validation.upstreamMessage ?? null,
+      });
       return res.status(validation.status || 422).json({
         error: validation.error,
         code: validation.code,
@@ -4483,6 +4495,18 @@ app.post('/api/telegram/webhook', async (req, res) => {
 
       const validation = await validateKieGateOne(keyVal);
       if (!validation.valid) {
+        console.warn('[KIE Gate1] Telegram submit rejected', {
+          timestamp: new Date().toISOString(),
+          userId: targetUser.id,
+          username: targetUser.username || null,
+          keyMasked: `${keyVal.slice(0, 8)}...${keyVal.slice(-4)}`,
+          code: validation.code,
+          status: validation.status,
+          credits: validation.credits ?? null,
+          attempts: validation.attempts ?? 1,
+          upstreamStatus: validation.upstreamStatus ?? null,
+          upstreamMessage: validation.upstreamMessage ?? null,
+        });
         reportLines.push(`❌ \`${keyVal.slice(0, 8)}...${keyVal.slice(-4)}\` - ${validation.error}`);
         continue;
       }

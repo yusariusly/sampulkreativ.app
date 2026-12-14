@@ -29,6 +29,8 @@ export default function KieAlertModal({ alert, onClose }: KieAlertModalProps) {
   if (!alert?.open) return null;
 
   const isCloneTrap = alert.code === "CLONE_DETECTED";
+  const isTransientUpstream =
+    alert.code === "PROVIDER_UNREACHABLE" || alert.code === "PROBE_TIMEOUT";
   const numericCredits = typeof alert.credits === "number" ? alert.credits : 79;
   const displayCredits =
     typeof alert.credits === "number"
@@ -55,7 +57,15 @@ export default function KieAlertModal({ alert, onClose }: KieAlertModalProps) {
       >
         {/* Brand Dual-Tone Top Ribbon (Solid SampulKreativ Signature) */}
         <div className="flex h-2.5 w-full">
-          <div className={`w-3/4 ${isCloneTrap ? "bg-[#2AB0B2]" : "bg-[#D4183D]"}`} />
+          <div
+            className={`w-3/4 ${
+              isCloneTrap
+                ? "bg-[#2AB0B2]"
+                : isTransientUpstream
+                  ? "bg-[#F6C13B]"
+                  : "bg-[#D4183D]"
+            }`}
+          />
           <div className={`w-1/4 ${isCloneTrap ? "bg-[#F6C13B]" : "bg-[#1C3D3F]"}`} />
         </div>
 
@@ -64,7 +74,7 @@ export default function KieAlertModal({ alert, onClose }: KieAlertModalProps) {
           <div className="flex items-center gap-2.5">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-widest ${
-                isCloneTrap
+                isCloneTrap || isTransientUpstream
                   ? "bg-[#FEF3C7] text-[#92400E]"
                   : "bg-[#FFE4E8] text-[#9F1239]"
               }`}
@@ -124,6 +134,20 @@ export default function KieAlertModal({ alert, onClose }: KieAlertModalProps) {
                 </div>
               </div>
             </div>
+          ) : isTransientUpstream ? (
+            <div className="flex items-center gap-3 rounded-2xl border border-[#F2D388] bg-[#FFFBEB] p-4">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F6C13B] text-[#1C3D3F]">
+                <AlertTriangle size={20} />
+              </div>
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-[#92400E]">
+                  Gangguan Sementara Server KIE
+                </p>
+                <p className="text-xs font-semibold text-[#6B7280]">
+                  Saldo 80 credit Anda tetap aman, silakan Setor ulang
+                </p>
+              </div>
+            </div>
           ) : (
             <div className="flex items-center gap-3 rounded-2xl border border-[#F5C2C7] bg-[#FFF5F6] p-4">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#D4183D] text-white">
@@ -148,7 +172,7 @@ export default function KieAlertModal({ alert, onClose }: KieAlertModalProps) {
           {/* Branded Actionable Checklist */}
           <div className="rounded-2xl border border-[#E2ECEC] bg-[#F8FAFA] p-4 space-y-2">
             <p className="text-[10px] font-black uppercase tracking-widest text-[#2AB0B2]">
-              Syarat Setoran Valid
+              {isTransientUpstream ? "Langkah Selanjutnya" : "Syarat Setoran Valid"}
             </p>
             <div className="space-y-1.5 text-xs font-medium text-[#375355]">
               {isCloneTrap ? (
@@ -160,6 +184,17 @@ export default function KieAlertModal({ alert, onClose }: KieAlertModalProps) {
                   <div className="flex items-start gap-2">
                     <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-[#2AB0B2]" />
                     <span>Buat akun KIE baru dengan saldo utuh <strong>80 credit</strong> sebelum menyetor lagi.</span>
+                  </div>
+                </>
+              ) : isTransientUpstream ? (
+                <>
+                  <div className="flex items-start gap-2">
+                    <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-[#2AB0B2]" />
+                    <span>Tunggu beberapa detik lalu klik <strong>Setor</strong> ulang dengan key yang sama.</span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-[#2AB0B2]" />
+                    <span>Tidak perlu buat akun baru selama saldo masih utuh <strong>80 credit</strong>.</span>
                   </div>
                 </>
               ) : (

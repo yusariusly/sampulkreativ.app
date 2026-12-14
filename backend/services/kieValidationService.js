@@ -4,6 +4,22 @@ const PROBE_MODEL = 'gpt-5-2';
 const REQUIRED_FULL_CREDIT = 79.995;
 const POST_PROBE_MIN_CREDIT = 78;
 const DEFAULT_TIMEOUT_MS = 20000;
+const MAX_PROBE_ATTEMPTS = 3;
+const PROBE_RETRY_DELAY_MS = 1000;
+const TRANSIENT_PROVIDER_MESSAGE =
+  'Server verifikasi KIE.ai sedang mengalami gangguan sementara. Saldo Anda aman — silakan klik Setor lagi beberapa detik lagi.';
+
+function isTransientProbeError(httpStatus, probeJson, msgLower) {
+  const probeCode = probeJson?.code;
+  return (
+    httpStatus === 429 ||
+    httpStatus >= 500 ||
+    (typeof probeCode === 'number' && probeCode >= 500) ||
+    msgLower.includes('server exception') ||
+    msgLower.includes('internal error') ||
+    msgLower.includes('try again later')
+  );
+}
 
 function buildCloneTrapMessage(credit) {
   if (Math.floor(credit) === 79) {
@@ -130,71 +146,124 @@ async function validateKieGateOne(apiKey, options = {}) {
     };
   }
 
-  try {
-    const probeRes = await fetchWithTimeout(
-      KIE_CHAT_URL,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${key}`,
-          'Content-Type': 'application/json',
+  const maxProbeAttempts = Math.max(1, options.maxProbeAttempts ?? MAX_PROBE_ATTEMPTS);
+  const retryDelayMs = options.retryDelayMs ?? PROBE_RETRY_DELAY_MS;
+  const recoveryDelayMs = options.recoveryDelayMs ?? 1500;
+  let lastFailure = null;
+
+  for (let attempt = 1; attempt <= maxProbeAttempts; attempt++) {
+    try {
+      const probeRes = await fetchWithTimeout(
+        KIE_CHAT_URL,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${key}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: PROBE_MODEL,
+            messages: [{ role: 'user', content: '1' }],
+            max_tokens: 1,
+          }),
         },
-        body: JSON.stringify({
-          model: PROBE_MODEL,
-          messages: [{ role: 'user', content: '1' }],
-          max_tokens: 1,
-        }),
-      },
-      timeoutMs,
-      fetcher
-    );
+        timeoutMs,
+        fetcher
+      );
 
-    const probeJson = await probeRes.json().catch(() => null);
-    const probeMsg = String(probeJson?.msg || probeJson?.error?.message || '').toLowerCase();
-    const isRestricted =
-      probeRes.status === 401 ||
-      probeJson?.code === 401 ||
-      probeMsg.includes('not authorized to use this model') ||
-      probeMsg.includes('unauthorized');
+      const probeJson = await probeRes.json().catch(() => null);
+      const probeRawMsg = probeJson?.msg || probeJson?.error?.message || '';
+      const probeMsg = String(probeRawMsg).toLowerCase();
+      const probeCode = probeJson?.code;
+      const isRestricted =
+        probeRes.status === 401 ||
+        probeCode === 401 ||
+        probeMsg.includes('not authorized to use this model') ||
+        probeMsg.includes('unauthorized');
 
-    if (isRestricted) {
+      if (isRestricted) {
+        return {
+          valid: false,
+          status: 422,
+          code: 'MODEL_RESTRICTED',
+          credits: credit,
+          attempts: attempt,
+          upstreamStatus: probeCode ?? probeRes.status,
+          upstreamMessage: probeRawMsg || 'Unauthorized',
+          error: 'API Key ditolak: Akses model text-to-text dibatasi atau tidak diizinkan (pastikan semua model aktif).',
+        };
+      }
+
+      if (!probeRes.ok || (probeCode !== undefined && probeCode !== 200)) {
+        const upstreamStatus = probeCode ?? probeRes.status;
+        const upstreamMessage = probeRawMsg || `HTTP ${probeRes.status}`;
+
+        if (isTransientProbeError(probeRes.status, probeJson, probeMsg)) {
+          lastFailure = { kind: 'transient', status: upstreamStatus, message: upstreamMessage };
+          if (attempt < maxProbeAttempts) {
+            if (retryDelayMs > 0) {
+              await new Promise((r) => setTimeout(r, retryDelayMs));
+            }
+            continue;
+          }
+          break;
+        }
+
+        return {
+          valid: false,
+          status: 422,
+          code: 'TEXT_PROBE_FAILED',
+          credits: credit,
+          attempts: attempt,
+          upstreamStatus,
+          upstreamMessage,
+          error: probeRawMsg || `Gagal test generate model text-to-text (Status ${probeRes.status}).`,
+        };
+      }
+
+      const consumed = typeof probeJson?.credits_consumed === 'number' ? probeJson.credits_consumed : 0;
+      const remainingCredits = consumed > 0
+        ? Math.max(0, Number((credit - consumed).toFixed(2)))
+        : credit;
+
       return {
-        valid: false,
-        status: 422,
-        code: 'MODEL_RESTRICTED',
-        credits: credit,
-        error: 'API Key ditolak: Akses model text-to-text dibatasi atau tidak diizinkan (pastikan semua model aktif).',
+        valid: true,
+        status: 200,
+        code: 'VALID',
+        initialCredits: credit,
+        remainingCredits,
+        attempts: attempt,
       };
-    }
+    } catch (err) {
+      // Recovery check: if the text probe timed out after KIE already billed & sealed the account, accept it
+      if (recoveryDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, recoveryDelayMs));
+      }
+      const postCheck = await checkKieCredit(key, { fetcher, timeoutMs: 10000 });
+      if (
+        postCheck.ok &&
+        postCheck.credit < credit - 0.0001 &&
+        postCheck.credit >= POST_PROBE_MIN_CREDIT
+      ) {
+        return {
+          valid: true,
+          status: 200,
+          code: 'VALID',
+          initialCredits: credit,
+          remainingCredits: postCheck.credit,
+          attempts: attempt,
+        };
+      }
 
-    if (!probeRes.ok || (probeJson?.code !== undefined && probeJson.code !== 200)) {
-      return {
-        valid: false,
-        status: 422,
-        code: 'TEXT_PROBE_FAILED',
-        credits: credit,
-        error: probeJson?.msg || probeJson?.error?.message || `Gagal test generate model text-to-text (Status ${probeRes.status}).`,
-      };
+      lastFailure = { kind: 'timeout', message: err?.message || 'Timeout' };
+      if (attempt < maxProbeAttempts && retryDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, retryDelayMs));
+      }
     }
+  }
 
-    const consumed = typeof probeJson?.credits_consumed === 'number' ? probeJson.credits_consumed : 0;
-    const remainingCredits = consumed > 0
-      ? Math.max(0, Number((credit - consumed).toFixed(2)))
-      : credit;
-
-    return {
-      valid: true,
-      status: 200,
-      code: 'VALID',
-      initialCredits: credit,
-      remainingCredits,
-    };
-  } catch (err) {
-    // Recovery check: if the text probe timed out after KIE already billed & sealed the account, accept it
-    const recoveryDelayMs = options.recoveryDelayMs ?? 1500;
-    if (recoveryDelayMs > 0) {
-      await new Promise((r) => setTimeout(r, recoveryDelayMs));
-    }
+  // Final safeguard: if upstream returned transient 500 after billing & sealing, verify live balance once more
+  if (lastFailure?.kind === 'transient') {
     const postCheck = await checkKieCredit(key, { fetcher, timeoutMs: 10000 });
     if (
       postCheck.ok &&
@@ -207,17 +276,31 @@ async function validateKieGateOne(apiKey, options = {}) {
         code: 'VALID',
         initialCredits: credit,
         remainingCredits: postCheck.credit,
+        attempts: maxProbeAttempts,
       };
     }
 
     return {
       valid: false,
-      status: 504,
-      code: 'PROBE_TIMEOUT',
+      status: 503,
+      code: 'PROVIDER_UNREACHABLE',
       credits: credit,
-      error: `Batas waktu test generate text-to-text ke KIE berakhir (${err?.message || 'Timeout'}). Silakan coba lagi.`,
+      attempts: maxProbeAttempts,
+      upstreamStatus: lastFailure.status,
+      upstreamMessage: lastFailure.message,
+      error: TRANSIENT_PROVIDER_MESSAGE,
     };
   }
+
+  return {
+    valid: false,
+    status: 504,
+    code: 'PROBE_TIMEOUT',
+    credits: credit,
+    attempts: maxProbeAttempts,
+    upstreamMessage: lastFailure?.message || 'Timeout',
+    error: `Batas waktu test generate text-to-text ke KIE berakhir (${lastFailure?.message || 'Timeout'}). Saldo Anda aman — silakan coba lagi.`,
+  };
 }
 
 module.exports = {

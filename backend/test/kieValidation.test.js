@@ -54,20 +54,25 @@ async function run() {
   assert.equal(clone79FracRes.code, 'CLONE_DETECTED');
   assert.equal(clone79FracRes.error, 'Eitss... credit nya 79, pasti mau ngakalin clone API di 1 akun kie ya?😜');
 
-  // 5. Rejects restricted text-to-text model (401 on probe)
+  // 5. Rejects restricted text-to-text model (401 on probe) immediately without retry
+  let restrictedCalls = 0;
   const restrictedRes = await validateKieGateOne(VALID_KEY, {
+    retryDelayMs: 0,
     fetcher: async (url) => {
       if (url.includes('/chat/credit')) return mockJsonResponse(200, { code: 200, data: 80 });
+      restrictedCalls++;
       return mockJsonResponse(401, { code: 401, msg: 'You are not authorized to use this model' });
     },
   });
   assert.equal(restrictedRes.valid, false);
   assert.equal(restrictedRes.code, 'MODEL_RESTRICTED');
+  assert.equal(restrictedCalls, 1);
 
   // 6. Timeout recovery accepts if post-check shows credit dropped from 80 to 79.95 (sealed)
   let checkCount = 0;
   const recoveryRes = await validateKieGateOne(VALID_KEY, {
     recoveryDelayMs: 0,
+    retryDelayMs: 0,
     fetcher: async (url) => {
       if (url.includes('/chat/credit')) {
         checkCount++;
@@ -78,6 +83,41 @@ async function run() {
   });
   assert.equal(recoveryRes.valid, true);
   assert.equal(recoveryRes.remainingCredits, 79.95);
+
+  // 7. Retries automatically when KIE returns code 500 "Server exception" and succeeds on attempt 2
+  let probeAttempt = 0;
+  const retrySuccessRes = await validateKieGateOne(VALID_KEY, {
+    retryDelayMs: 0,
+    fetcher: async (url) => {
+      if (url.includes('/chat/credit')) return mockJsonResponse(200, { code: 200, data: 80 });
+      probeAttempt++;
+      if (probeAttempt === 1) {
+        return mockJsonResponse(200, { code: 500, msg: 'Server exception, please try again later' });
+      }
+      return mockJsonResponse(200, { id: 'cmpl-retry', credits_consumed: 0.02 });
+    },
+  });
+  assert.equal(retrySuccessRes.valid, true);
+  assert.equal(retrySuccessRes.attempts, 2);
+  assert.equal(retrySuccessRes.remainingCredits, 79.98);
+
+  // 8. Exhausted KIE 500 Server exception returns friendly 503 PROVIDER_UNREACHABLE
+  let exhaustedProbeCalls = 0;
+  const exhaustedRes = await validateKieGateOne(VALID_KEY, {
+    retryDelayMs: 0,
+    fetcher: async (url) => {
+      if (url.includes('/chat/credit')) return mockJsonResponse(200, { code: 200, data: 80 });
+      exhaustedProbeCalls++;
+      return mockJsonResponse(200, { code: 500, msg: 'Server exception, please try again later' });
+    },
+  });
+  assert.equal(exhaustedRes.valid, false);
+  assert.equal(exhaustedRes.status, 503);
+  assert.equal(exhaustedRes.code, 'PROVIDER_UNREACHABLE');
+  assert.equal(exhaustedRes.upstreamStatus, 500);
+  assert.equal(exhaustedRes.upstreamMessage, 'Server exception, please try again later');
+  assert.equal(exhaustedRes.attempts, 3);
+  assert.equal(exhaustedProbeCalls, 3);
 
   console.log('ALL SAMPULKREATIV KIE GATE 1 TESTS PASSED!');
 }

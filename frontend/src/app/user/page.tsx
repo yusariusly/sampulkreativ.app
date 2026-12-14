@@ -436,7 +436,9 @@ function UserDashboardContent() {
           title:
             data.code === "CLONE_DETECTED"
               ? "Deteksi Clone API KIE"
-              : "Setoran API KIE Ditolak",
+              : data.code === "PROVIDER_UNREACHABLE" || data.code === "PROBE_TIMEOUT"
+                ? "Server KIE Sedang Sibuk"
+                : "Setoran API KIE Ditolak",
           message: msg,
         });
       }
